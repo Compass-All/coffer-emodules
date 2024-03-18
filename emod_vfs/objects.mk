@@ -26,4 +26,6 @@ ifeq ($(TARGET_PLATFORM), qemu)
 emodule-genflags += -D__QEMU__
 else ifeq  ($(TARGET_PLATFORM), unmatched)
 emodule-genflags += -D__UNMATCHED__
+else ifeq  ($(TARGET_PLATFORM), visionfive2)
+emodule-genflags += -D__VISIONFIVE2__
 endif
