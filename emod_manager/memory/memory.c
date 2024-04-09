@@ -1,4 +1,5 @@
 #include "memory.h"
+#include "enclave/host_ops.h"
 #include "page_table.h"
 #include "page_pool.h"
 #include "../debug/debug.h"
@@ -274,12 +275,19 @@ static void alloc_map_brk_outside_pool(
 		paddr_t pa;
 
 		do {
-			// sug = 1;
+			sug = 1;
 			allocated = sug;
 			pa = __ecall_ebi_mem_alloc(sug, &sug);
 		} while (pa == -1UL);
 
-		for (int i = 0; i < number_of_partitions; i++) {
+		LOG(pa);
+		LOG(allocated);
+
+		for (int i = 0; i < allocated; i++) {
+			debug("mapping page: va = 0x%lx, pa = 0x%lx, size = 0x%lx\n",
+						va + i * PARTITION_SIZE, 
+						pa + i * PARTITION_SIZE, 
+						PARTITION_SIZE);
 			map_page(
 				va + i * PARTITION_SIZE,
 				pa + i * PARTITION_SIZE,
@@ -349,6 +357,9 @@ u64 sys_brk_handler(vaddr_t new_brk)
 			}
 		}
 
+		// debug
+		// __ecall_dump_pmp();
+		
 		set_prog_brk(new_brk);
 		return new_brk;
 	}

@@ -9,6 +9,8 @@
 #define UART_REG_ADDR 0x10011000UL
 #elif defined __QEMU__
 #define UART_REG_ADDR 0x101000UL
+#elif defined __VISIONFIVE2__
+#define UART_REG_ADDR 0x10010000UL
 #endif
 #define UART_REG_VA 0xBEE000000UL
 #define UART_REG_SIZE 0x400UL

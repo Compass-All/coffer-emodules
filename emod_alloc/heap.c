@@ -118,7 +118,12 @@ void init_heap() {
             allocated = sug;
             pa = __ecall_ebi_mem_alloc(allocated, &sug);
         } while (pa == -1UL);
+
         for (int i = 0; i < allocated; i++) {
+            debug("mapping page: va = 0x%lx, pa = 0x%lx, size = 0x%lx\n",
+						va + i * PARTITION_SIZE, 
+						pa + i * PARTITION_SIZE, 
+						PARTITION_SIZE);
     	    map_page(
     	    	va + i * PARTITION_SIZE,
     	        pa + i * PARTITION_SIZE,
@@ -442,8 +447,10 @@ uint expand(size_t sz)
         } while (pa == -1UL);
 
 		for (int i = 0; i < allocated; i++) {
-            show(va + i * PARTITION_SIZE);
-            show(pa + i * PARTITION_SIZE);
+            debug("mapping page: va = 0x%lx, pa = 0x%lx, size = 0x%lx\n",
+						va + i * PARTITION_SIZE, 
+						pa + i * PARTITION_SIZE, 
+						PARTITION_SIZE);
 			map_page(
 				va + i * PARTITION_SIZE,
 				pa + i * PARTITION_SIZE,

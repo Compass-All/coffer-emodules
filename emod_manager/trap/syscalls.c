@@ -285,6 +285,10 @@ static int syscall_handler_sysinfo(struct sysinfo *info)
 #define MTIME_PA_ALIGNED	0x200B000UL
 #define MTIME_PA_OFFSET		0xFF8
 #define FREQ 				1000000UL
+#elif defined __VISIONFIVE2__
+#define MTIME_PA_ALIGNED	0x101000UL
+#define MTIME_PA_OFFSET		0x0
+#define FREQ 				2000000UL
 #else
 #error "unsupported platform"
 #endif

@@ -156,7 +156,7 @@ static int map_elf(paddr_t elf_paddr)
 						pa = __ecall_ebi_mem_alloc(sug, &sug);
 					} while (pa == -1UL);
 
-					for (int k = 0; k < number_of_partitions; k++) {
+					for (int k = 0; k < allocated; k++) {
 						map_page(
 							va + k * PARTITION_SIZE,
 							pa + k * PARTITION_SIZE,
