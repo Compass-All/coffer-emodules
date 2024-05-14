@@ -103,8 +103,9 @@ void exception_handler(
 		error("Store/AMO address misaligned\n");
 		break;
 	case 0x7:
-		error("Store/AMO access fault\n");
-		break;
+		// error("Store/AMO access fault\n");
+		__ecall_unmatched_acc_fault(stval);
+		goto out;
 	case 0x8:
 		panic("Should never reach here\n");
 		break;

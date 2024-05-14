@@ -280,8 +280,8 @@ static void alloc_map_brk_outside_pool(
 			pa = __ecall_ebi_mem_alloc(sug, &sug);
 		} while (pa == -1UL);
 
-		LOG(pa);
-		LOG(allocated);
+		// LOG(pa);
+		// LOG(allocated);
 
 		for (int i = 0; i < allocated; i++) {
 			debug("mapping page: va = 0x%lx, pa = 0x%lx, size = 0x%lx\n",

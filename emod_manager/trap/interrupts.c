@@ -29,8 +29,12 @@ static void timer_interrupt_handler()
 	clear_csr(sstatus, SSTATUS_SIE);
 
 	u64 time = read_csr(time);
+	
+#ifdef __VISIONFIVE2__
+	const u64 interval = 50000UL;
+#else
 	const u64 interval = 10000UL;
-
+#endif
 	__ecall(
 		SBI_EXT_0_1_SET_TIMER, 0UL,
 		time + interval, 0UL, 0UL

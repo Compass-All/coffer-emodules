@@ -4,8 +4,10 @@
 #include "../panic/panic.h"
 #include "../debug/debug.h"
 #include "../util/string.h"
+#include "emodules/debug.h"
 #include "memory/memory.h"
 #include "memory/page_table.h"
+#include "util/register.h"
 #include <enclave/enclave_ops.h>
 
 // TODO: how to utilize the rest of the partition which
@@ -173,7 +175,14 @@ static int map_elf(paddr_t elf_paddr)
 			debug("zero mem-only portion\n");
 			show(ph_vaddr + file_size);
 			show(mem_size - file_size);
+			DEBUG("ph_vaddr + file_size : %lu\n", ph_vaddr+file_size);
+			DEBUG("mem_size - file_size : %lu\n", mem_size - file_size);
+			
+			DEBUG("timer: %lu\n", read_csr(cycle));
 			memset((void *)(ph_vaddr + file_size), 0, mem_size - file_size);
+			DEBUG("timer: %lu\n", read_csr(cycle));
+
+			
 		}
 	}
 

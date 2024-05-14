@@ -1,4 +1,6 @@
 #include "heap.h"
+#include "emodules/debug.h"
+#include "emodules/dependency.h"
 #include "llist.h"
 #include <types.h>
 #include "dependency.h"

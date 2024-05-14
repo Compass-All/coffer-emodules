@@ -18,6 +18,7 @@
 #include "../memory/page_table.h"
 #include "../util/string.h"
 #include "../util/sysinfo.h"
+#include "emodules/debug.h"
 #include "emodules/emod_futex/emod_futex.h"
 #include "emodules/grand_lock.h"
 #include "enclave/threads.h"
@@ -90,6 +91,7 @@
 #define SYS_brk 			214
 #define SYS_munmap 			215
 #define SYS_mremap 			216
+#define SYS_clone 			220
 #define SYS_mmap 			222
 #define SYS_prlimit64 		261
 #define SYS_open 			1024
@@ -286,9 +288,9 @@ static int syscall_handler_sysinfo(struct sysinfo *info)
 #define MTIME_PA_OFFSET		0xFF8
 #define FREQ 				1000000UL
 #elif defined __VISIONFIVE2__
-#define MTIME_PA_ALIGNED	0x101000UL
-#define MTIME_PA_OFFSET		0x0
-#define FREQ 				2000000UL
+#define MTIME_PA_ALIGNED	0x200B000UL
+#define MTIME_PA_OFFSET		0xFF8
+#define FREQ 				1000000UL
 #else
 #error "unsupported platform"
 #endif
@@ -305,7 +307,7 @@ static u64 get_time()
 	u64 offset = MTIME_PA_OFFSET;
 
 	u64 time = *(volatile u64 *)(va + offset);	
-
+	// LOG(time);
 	return time;
 }
 
@@ -315,10 +317,10 @@ static void syscall_handler_gettimeofday(
 )
 {
 	u64 time = get_time();
-	debug("time: %ld\n", time);
 
 	tv->tv_sec 	= time / FREQ;
-	tv->tv_usec = time % FREQ;
+	tv->tv_usec = time % FREQ;  // * (FREQ/10e6)
+
 	return;
 }
 
@@ -328,9 +330,14 @@ static void syscall_handler_clock_gettime(
 )
 {
 	u64 time = get_time();
-	debug("time: %ld\n", time);
+
+	#define NSEC_PER_SEC 1000000000
+	const u32 ratio = NSEC_PER_SEC / FREQ;
+	
 	tp->tv_sec	= time / FREQ;
-	tp->tv_nsec	= time % FREQ;
+	// tv_nsec: nanosecond
+	tp->tv_nsec	= (time % FREQ) * ratio;
+	
 	return;
 }
 
