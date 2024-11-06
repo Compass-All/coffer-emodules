@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <types.h>
 #include <emodules/emod_manager/emod_manager.h>
 #include <emodules/ecall.h>
@@ -15,6 +16,9 @@
 #include "../printf/printf.h"
 #include "../debug/debug.h"
 #include "../panic/panic.h"
+
+#include "../util/string.h"
+#include "../include/enclave/proxy_syscalls.h"
 
 // temporary stack for enclave boot
 #define TMP_STACK_SIZE	0x1000
@@ -118,6 +122,59 @@ static void init_csr(u64 sepc, u64 sscratch)
 	write_csr(sscratch, sscratch);
 }
 
+paddr_t shared_buffer_pa;
+vaddr_t shared_buffer_enc_va;
+
+static vaddr_t init_shared_mem(usize number_of_partitions) {
+	static vaddr_t shared_mem_top = SHARED_BUFFER_START; // SHARED_MEM_VA
+	shared_mem_top = PARTITION_UP(shared_mem_top);
+	info("expected return value: 0x%lx\n", shared_mem_top);
+
+	vaddr_t va = shared_mem_top;
+	paddr_t pa;
+	usize sug = 1;  // allocate
+	do {
+		pa = __ecall_ebi_shared_mem_alloc(number_of_partitions, &sug);
+		shared_buffer_pa = pa;
+	} while (pa == -1UL);
+	debug("allocated: 0x%lx, sug = 0x%lx\n", 
+					number_of_partitions, sug);
+
+	for (int i = 0; i < number_of_partitions; i++) {  // mapping
+		debug("mapping page: va = 0x%lx, pa = 0x%lx, size = 0x%lx\n",
+					va + i * PARTITION_SIZE, 
+					pa + i * PARTITION_SIZE, 
+					PARTITION_SIZE);
+		map_page(
+			va + i * PARTITION_SIZE,
+			pa + i * PARTITION_SIZE,
+			PTE_R | PTE_W | PTE_X,
+			SV39_LEVEL_MEGA
+		);
+		// memset(va + i * PARTITION_SIZE, 0, PARTITION_SIZE);
+	}
+	shared_buffer_enc_va = shared_mem_top;
+	// update shared_mem_top
+	shared_mem_top += number_of_partitions * PARTITION_SIZE;
+
+	// 2. write and read shared buffer
+	for (int i = 0; i < number_of_partitions; i++) {
+		memset((void *)(va + i * PARTITION_SIZE), 0, PARTITION_SIZE);
+	}
+
+	for (int i = 0; i < number_of_partitions; i++) {
+		info("read 0x%lx\n", *(uint64_t *)va);
+	}
+	info("end of syscall test\n");
+	__ebi_call(
+		SBI_EXT_EBI,
+		SBI_EXT_EBI_DEBUG_DUMP_REGION,
+		0UL, 0UL, 0UL
+	);
+
+	return va;
+}
+
 static void interrupt_enable()
 {
 	write_csr(sip, 0UL);
@@ -191,6 +248,9 @@ void emain_lower_half()
 	init_prog_brk();
 
 	init_csr(elf_entry, umode_stack_top);
+
+	/* prepare shared buffer for proxying network syscalls */
+	init_shared_mem(2);
 
 	emod_manager_init();
 	// emod_manager_test();
