@@ -32,7 +32,7 @@ static struct mmap_addr *mmap_addr;
 static struct free_page_block *free_page = NULL;
 static struct free_mega_page *free_mega = NULL;
 
-static vaddr_t mmap_top = 0x1000000000UL;
+static vaddr_t mmap_top = MMAP_START_VA;  // defined in emod_vfs/config.mk
 
 static void *alloc_small_page(usize num)
 {

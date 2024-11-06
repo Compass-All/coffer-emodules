@@ -22,6 +22,7 @@
 #include "emodules/emod_futex/emod_futex.h"
 #include "emodules/grand_lock.h"
 #include "enclave/threads.h"
+#include "memory/memory.h"
 #include "sys/types.h"
 
 #include <emodules/emod_uart/emod_uart.h>
@@ -88,6 +89,26 @@
 #define SYS_getegid 		177
 #define SYS_gettid			178
 #define SYS_sysinfo 		179
+
+/*** Proxy network syscalls ***/
+#define SYS_socket 			198
+#define SYS_socketpair 		199
+#define SYS_bind 			200
+#define SYS_listen 			201
+#define SYS_accept 			202
+#define SYS_connect 		203
+#define SYS_getsockname 	204
+#define SYS_getpeername 	205
+#define SYS_sendto 			206
+#define SYS_recvfrom 		207
+#define SYS_setsockopt 		208
+#define SYS_getsockopt 		209
+#define SYS_shutdown 		210
+#define SYS_sendmsg 		211
+#define SYS_recvmsg 		212
+#define SYS_readahead 		213
+/*******************************/
+
 #define SYS_brk 			214
 #define SYS_munmap 			215
 #define SYS_mremap 			216
@@ -939,13 +960,67 @@ void syscall_handler(
 		info("skipping syscall\n");
 		break;
 	
-// Custom syscalls
+/* -------------------- Custom syscalls -------------------- */
 	// case SYS_test:
 	// 	info("syscall test\n");
 	// 	load_emod_net();
 	// 	emod_net.emod_net_api.test(123);
 	// 	info("end of syscall test\n");
 	// 	break;
+	case SYS_test:
+		info("syscall test\n");
+		static vaddr_t shared_mem_top = 0x2000000000UL; // SHARED_MEM_VA
+		// 1. alloc_and_map
+
+		shared_mem_top = PARTITION_UP(shared_mem_top);
+		info("expected return value: 0x%lx\n", shared_mem_top);
+		// void *ret = (void *)shared_mem_top;  // return ret
+
+		vaddr_t va = shared_mem_top;
+		paddr_t pa;
+		// usize left = 1;  // num: 1
+		usize sug = 1, allocated;  // allocate
+		do {
+			allocated = 1;
+			pa = __ecall_ebi_shared_mem_alloc(allocated, &sug);
+		} while (pa == -1UL);
+
+		debug("allocated: 0x%lx, sug = 0x%lx\n", 
+					allocated, sug);
+
+		for (int i = 0; i < allocated; i++) {  // mapping
+            debug("mapping page: va = 0x%lx, pa = 0x%lx, size = 0x%lx\n",
+						va + i * PARTITION_SIZE, 
+						pa + i * PARTITION_SIZE, 
+						PARTITION_SIZE);
+    	    map_page(
+    	    	va + i * PARTITION_SIZE,
+    	        pa + i * PARTITION_SIZE,
+    	    	PTE_R | PTE_W | PTE_X,
+    	    	SV39_LEVEL_MEGA
+    	    );
+			// memset(va + i * PARTITION_SIZE, 0, PARTITION_SIZE);
+        }
+
+		// update shared_mem_top
+		shared_mem_top += allocated * PARTITION_SIZE;
+		// return va;
+		
+		// 2. write and read shared buffer
+		for (int i = 0; i < allocated; i++) {
+			memset((void *)(va + i * PARTITION_SIZE), 0, PARTITION_SIZE);
+		}
+
+		for (int i = 0; i < allocated; i++) {
+			info("read 0x%lx\n", *(uint64_t *)va);
+		}
+		info("end of syscall test\n");
+		__ebi_call(
+			SBI_EXT_EBI,
+			SBI_EXT_EBI_DEBUG_DUMP_REGION,
+			0UL, 0UL, 0UL
+		);
+		break;
 
 	case SYS_uart_getc:
 		load_emod_uart();
