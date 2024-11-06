@@ -1,4 +1,5 @@
 #include "futex.h"
+#include "emodules/emod_futex/emod_futex.h"
 #include "emodules/grand_lock.h"
 #include "lock.h"
 #include "message/short_message.h"

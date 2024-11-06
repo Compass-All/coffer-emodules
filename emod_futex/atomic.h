@@ -6,12 +6,13 @@
  * Authors:
  *   Anup Patel <anup.patel@wdc.com>
  */
+#include "types.h"
 
 #ifndef __RISCV_ATOMIC_H__
 #define __RISCV_ATOMIC_H__
 
 typedef struct {
-	volatile long counter;
+	volatile u32 counter;
 } atomic_t;
 
 #define ATOMIC_INIT(_lptr, val) (_lptr)->counter = (val)

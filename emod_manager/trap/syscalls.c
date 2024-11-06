@@ -497,7 +497,7 @@ void syscall_handler(
 	START_TIMER(syscall);
 	u64 syscall_num = regs[CTX_INDEX_a7];
     u64 tid;
-    int *clear_child_tid;
+    u32 *clear_child_tid;
 	u64 ret = 0;
 
 	debug("---------------\n");
@@ -749,20 +749,27 @@ void syscall_handler(
 		info("end of syscall geteuid\n");
 		break;
 
+
 	case SYS_exit:
 	case SYS_exit_group:
-		info("syscall exit_group\n");
+		info("syscall exit/exit_group\n");
 		tid = __ecall_ebi_get_tid();
-		if (tid == 0UL) {
+		
+		if (tid == 1UL) {
 			set_s_timer();
-			info("exit enclave\n");
+			DEBUG("exit enclave (main thread)\n");
 			__ecall_ebi_exit(EXIT_ENCLAVE);
 			__builtin_unreachable();
-		} else {
-			info("exit thread\n");
-            clear_child_tid = (int *)__ecall_ebi_get_clear_child_tid();
-            if (clear_child_tid) {
-                *clear_child_tid = 0;
+		} else {			
+            clear_child_tid = (u32 *)__ecall_ebi_get_clear_child_tid();
+			DEBUG("exit thread %lu with clear_child_tid = 0x%lx\n", (u64)tid, clear_child_tid);
+            // When a thread whose clear_child_tid is not NULL terminates,
+			// then, if the thread is sharing memory with other threads, 
+			// then 0 is written at the address specified in clear_child_tid
+			// and the kernel performs the following operation:
+			// futex(clear_child_tid, FUTEX_WAKE, 1, NULL, NULL, 0);
+			if (clear_child_tid) {
+                *(u32 *)clear_child_tid = (u32)0;
                 load_emod_futex();
                 emod_futex.emod_futex_api.sys_futex_handler(
                     (u32 *)clear_child_tid,
@@ -797,11 +804,11 @@ void syscall_handler(
 
     case SYS_set_tid_address:
         info("syscall set_tid_address\n");
-        show(regs[CTX_INDEX_a0]);
-        tid = __ecall_ebi_get_tid();
+        show(regs[CTX_INDEX_a0]);	   // tidptr passed in
+        tid = __ecall_ebi_get_tid();   // get current thread id
         show(tid);
         __ecall_ebi_set_clear_child_tid(
-            (int *)regs[CTX_INDEX_a0]
+            (int *)regs[CTX_INDEX_a0]  // tidptr
         );
         ret = (int)tid;
         info("end of syscall set_tid_address\n");
