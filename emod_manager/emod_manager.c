@@ -151,6 +151,8 @@ void emod_manager_init()
     emod_manager_api.spin_unlock_grand  = spin_unlock_grand;
     emod_manager_api.spin_lock_log      = spin_lock_log;
     emod_manager_api.spin_unlock_log    = spin_unlock_log;
+	emod_manager_api.spin_lock_proxy	= spin_lock_proxy;
+	emod_manager_api.spin_unlock_proxy	= spin_unlock_proxy;
 
 	show(emod_manager_api.test);
 	show(emod_manager_api.acquire_emodule);

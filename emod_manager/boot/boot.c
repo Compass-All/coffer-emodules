@@ -166,11 +166,13 @@ static vaddr_t init_shared_mem(usize number_of_partitions) {
 		info("read 0x%lx\n", *(uint64_t *)va);
 	}
 	info("end of syscall test\n");
-	__ebi_call(
-		SBI_EXT_EBI,
-		SBI_EXT_EBI_DEBUG_DUMP_REGION,
-		0UL, 0UL, 0UL
-	);
+	
+	// Debug
+	// __ebi_call(
+	// 	SBI_EXT_EBI,
+	// 	SBI_EXT_EBI_DEBUG_DUMP_REGION,
+	// 	0UL, 0UL, 0UL
+	// );
 
 	return va;
 }

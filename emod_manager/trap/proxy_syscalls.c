@@ -16,6 +16,7 @@
 extern uint64_t shared_buffer_pa;
 static uintptr_t shared_buffer = SHARED_BUFFER_START;
 static size_t shared_buffer_size = PARTITION_SIZE;
+extern int proxy_IO;
 
 uintptr_t
 proxy_syscall_data_ptr() {
@@ -122,28 +123,29 @@ int proxy_syscall_setup_ret(
         (uintptr_t)ptr, size, &proxy_info->return_data.call_ret_offset);
 }
 
+
+// As for now, we assume the syscalls be proxied are all IO syscalls.
+// So set proxy_IO = 1
 uintptr_t proxy_syscall_to_host(
     struct proxy_syscall* syscall_data_ptr,
     size_t data_len
 ){
     int ret;
-    struct proxy_info* proxy_info = (struct proxy_info*)shared_buffer; // init at the boot stage
-    
-    // debug
-    // info("enter proxy_syscall_to_host...\n");
-    // __ecall_dump_region();
-    // for (int counter = 0; counter < 64; counter++) {
-    //     info("value = 0x%x\n", ((char *)shared_buffer)[counter]);
-    // }
+    struct proxy_info* proxy_info = (struct proxy_info*)shared_buffer; // init shared buffer at the boot stage
+
+    if (!proxy_IO) {
+        proxy_IO = 1;
+    }
+
     proxy_info->return_data.call_status = CALL_STATUS_ONGOING;
     debug("set call status ONGOING\n");
 
     if(proxy_syscall_setup_call(proxy_info, (void*)syscall_data_ptr, data_len) != 0){
         return -1;
     }
-    DEBUG("proxy syscall %lu\n", syscall_data_ptr->syscall_num);
-    debug("set up syscall done, proxy to host...\n");
     
+    debug("proxy syscall %lu\n", syscall_data_ptr->syscall_num);
+    debug("set up syscall done, proxy to host...\n");
     // info("going to suspend enclave\n");
     ret = __ecall_ebi_suspend(PROXY_SYSCALL | shared_buffer_pa >> 12UL);  // short message to notify host
 
@@ -151,14 +153,9 @@ uintptr_t proxy_syscall_to_host(
         return -1;
     }
     
-    // debug
-    // for (int counter = 0; counter < 64; counter++) {
-    //     info("value = 0x%x\n", ((char *)shared_buffer)[counter]);
-    // }
-    
     // host handle the proxied syscall and then return to enclave.
     if(proxy_info->return_data.call_status != CALL_STATUS_OK){
-        info("return_data.call_status is not CALL_STATUS_OK\n");
+        warn("return_data.call_status is not CALL_STATUS_OK\n");
         return -1;
     }
 

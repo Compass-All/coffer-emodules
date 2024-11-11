@@ -40,4 +40,7 @@ void spin_unlock_log();
 int spin_trylock_grand();
 void spin_unlock_grand();
 
+void spin_lock_proxy();
+void spin_unlock_proxy();
+
 #endif

@@ -13,6 +13,7 @@
 
 spinlock_t grand_lock = SPIN_LOCK_INITIALIZER;
 spinlock_t log_lock = SPIN_LOCK_INITIALIZER;
+spinlock_t proxy_lock = SPIN_LOCK_INITIALIZER;
 
 int spin_lock_check(spinlock_t *lock)
 {
@@ -66,4 +67,14 @@ void spin_lock_log()
 void spin_unlock_log()
 {
     spin_unlock(&log_lock);
+}
+
+void spin_lock_proxy()
+{
+	spin_lock(&proxy_lock);
+}
+
+void spin_unlock_proxy()
+{
+	spin_unlock(&proxy_lock);
 }

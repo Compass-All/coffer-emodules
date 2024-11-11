@@ -142,6 +142,7 @@ static emod_uart_t emod_uart;
 static emod_futex_t emod_futex;
 
 // u64 coffer_pid = 0;
+int proxy_IO = 0;
 
 static void load_emod_vfs()
 {
@@ -315,8 +316,9 @@ static uint64_t syscall_handler_socket(int domain, int type, int protocol)
 {
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+	
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_socket;
-
 	sargs_SYS_socket *args = (sargs_SYS_socket *) proxy_syscall->data;
 	args->domain = domain; 
 	args->type = type; 
@@ -325,7 +327,8 @@ static uint64_t syscall_handler_socket(int domain, int type, int protocol)
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_socket);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 
-	info("proxied socket, ret (from host) = %d \r\n", ret);
+	DEBUG("proxied socket, ret (from host) = %d \r\n", ret);
+	spin_unlock_proxy();
 	return ret; 
 }
 
@@ -338,6 +341,8 @@ static uint64_t syscall_handler_bind(int sockfd, uintptr_t addr, socklen_t addrl
 {
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_bind;
 	sargs_SYS_bind *args = (sargs_SYS_bind *) proxy_syscall->data;
 
@@ -352,6 +357,8 @@ static uint64_t syscall_handler_bind(int sockfd, uintptr_t addr, socklen_t addrl
 
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_bind);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+	debug("proxied syscall bind ret: %d\r\n", ret);
+	spin_unlock_proxy();
 	return ret;
 }
 
@@ -360,6 +367,7 @@ static uint64_t syscall_handler_listen(int sockfd, int backlog)
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_listen;
 	sargs_SYS_listen *args = (sargs_SYS_listen *) proxy_syscall->data;
 
@@ -368,6 +376,8 @@ static uint64_t syscall_handler_listen(int sockfd, int backlog)
 	
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_listen);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+	debug("proxied syscall listen ret: %d\r\n", ret);
+	spin_unlock_proxy();
 	return ret;
 }
 
@@ -376,8 +386,10 @@ static uint64_t syscall_handler_accept(int sockfd, uintptr_t addr, uintptr_t add
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
-	proxy_syscall->syscall_num = SYS_accept;
-	sargs_SYS_accept *args = (sargs_SYS_accept *) proxy_syscall->data;
+	LOG(proxy_syscall);
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_accept4;
+	sargs_SYS_accept4 *args = (sargs_SYS_accept4 *) proxy_syscall->data;
 
 	args->sockfd = sockfd;
 	copy_from_user(&args->addrlen, (void *) addrlen, sizeof(socklen_t));
@@ -385,6 +397,9 @@ static uint64_t syscall_handler_accept(int sockfd, uintptr_t addr, uintptr_t add
 
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_accept);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+	DEBUG("proxied syscall accept ret (from host): %d\r\n", ret);
+	
+	spin_unlock_proxy();
 	return ret;
 }
 
@@ -393,6 +408,7 @@ static uint64_t syscall_handler_connect(int sockfd, uintptr_t addr, socklen_t ad
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_connect;
 	sargs_SYS_connect *args = (sargs_SYS_connect *) proxy_syscall->data;
 	
@@ -407,21 +423,58 @@ static uint64_t syscall_handler_connect(int sockfd, uintptr_t addr, socklen_t ad
 
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_connect);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+	debug("proxied syscall connect ret: %d\r\n", ret);
+	spin_unlock_proxy();
 	return ret;
 }
 
-static uint64_t syscall_handler_getsockname()
+static uint64_t syscall_handler_getsockname(int sockfd, uintptr_t addr, uintptr_t addrlen)
 {
-	info("getsockname\n");
-	panic("Unimplemented syscall\n");
-	return 0;
+	uint64_t ret = -1;
+	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_getsockname;
+	sargs_SYS_getsockname *args = (sargs_SYS_getsockname *) proxy_syscall->data;
+
+	args->sockfd = sockfd;
+	
+	copy_from_user(&args->addrlen, (void *) addrlen, sizeof(socklen_t));
+	copy_from_user(&args->addr, (void *) addr, args->addrlen);
+
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_getsockname);
+	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+
+	copy_to_user((void *) addr, &args->addr, args->addrlen > *(socklen_t*)addrlen ? *(socklen_t*)addrlen : args->addrlen); 
+	copy_to_user((void *) addrlen, &args->addrlen, sizeof(socklen_t)); 
+	debug("proxied getsockname: sockfd: %d, ret: %d\r\n", args->sockfd, ret);
+	spin_unlock_proxy();
+	return ret;
 }
-static uint64_t syscall_handler_getpeername()
+static uint64_t syscall_handler_getpeername(int sockfd, uintptr_t addr, uintptr_t addrlen)
 {
-	info("getpeername\n");
-	panic("Unimplemented syscall\n");
-	return 0;
+	uint64_t ret = -1;
+	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_getpeername;
+	sargs_SYS_getpeername *args = (sargs_SYS_getpeername *) proxy_syscall->data;
+
+	args->sockfd = sockfd;
+	// LOG(args->sockfd);
+
+	copy_from_user(&args->addrlen, (void *) addrlen, sizeof(socklen_t));
+	copy_from_user(&args->addr, (void *) addr, args->addrlen);
+
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_getpeername);
+	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+
+	copy_to_user((void *) addr, &args->addr, args->addrlen > *(socklen_t*)addrlen ? *(socklen_t*)addrlen : args->addrlen); 
+	copy_to_user((void *) addrlen, &args->addrlen, sizeof(socklen_t)); 
+	DEBUG("proxied getpeername: sockfd: %d, ret: %d\r\n", args->sockfd, ret);
+	spin_unlock_proxy();
+	return ret;
 }
+
 static uint64_t syscall_handler_sendto(
 	int sockfd, uintptr_t buf, size_t len, int flags,
 	uintptr_t dest_addr, int addrlen
@@ -429,6 +482,7 @@ static uint64_t syscall_handler_sendto(
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_sendto;
 	sargs_SYS_sendto *args = (sargs_SYS_sendto *) proxy_syscall->data;
 	
@@ -464,6 +518,7 @@ static uint64_t syscall_handler_sendto(
 
 done:
 	info("proxied syscall sendto ret: %d\r\n", ret);
+	spin_unlock_proxy();
 	return ret;
 }
 
@@ -475,6 +530,7 @@ static uint64_t syscall_handler_recvfrom(
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_recvfrom;
 	sargs_SYS_recvfrom *args = (sargs_SYS_recvfrom *) proxy_syscall->data;
 	
@@ -514,14 +570,18 @@ static uint64_t syscall_handler_recvfrom(
 
 done:
 	info("proxied recvfrom ret: %d\r\n", ret);
+	spin_unlock_proxy();
 	return ret;
 }
+
 static uint64_t syscall_handler_setsockopt(
 	int socket, int level, int option_name,
 	const void *option_value, socklen_t option_len
 ) {
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_setsockopt;
 	sargs_SYS_setsockopt *args = (sargs_SYS_setsockopt *) proxy_syscall->data;
 
@@ -548,14 +608,15 @@ static uint64_t syscall_handler_setsockopt(
   	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 
 done:
-    info("proxied setsockopt: %d \r\n", ret);
-    return ret; 
+    DEBUG("proxied setsockopt: %d \r\n", ret);
+    spin_unlock_proxy();
+	return ret; 
 }
 
 static uint64_t syscall_handler_getsockopt()
 {
 	info("getsockopt\n");
-	panic("Unimplemented syscall\n");
+	panic("getsockopt: Unimplemented syscall\n");
 	return 0;
 }
 // static int syscall_handler_shutdown()
@@ -580,6 +641,7 @@ static uint64_t syscall_handler_pipe2(int *fds)
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_pipe2;
 	int *args = (int *)proxy_syscall->data;
 
@@ -590,6 +652,7 @@ static uint64_t syscall_handler_pipe2(int *fds)
 		copy_to_user(fds, args, 2 * sizeof(int));
 	}
 	info("proxied pipe2\n");	
+	spin_unlock_proxy();
 	return ret;
 }
 
@@ -598,6 +661,7 @@ static uint64_t syscall_handler_epoll_create1(int size)
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_epoll_create1;
 	sargs_SYS_epoll_create1 *args = (sargs_SYS_epoll_create1 *) proxy_syscall->data;
 	
@@ -608,7 +672,9 @@ static uint64_t syscall_handler_epoll_create1(int size)
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_epoll_create1);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 
-	info("proxied epoll_create1\n");
+	debug("proxied epoll_create1\n");
+	debug("proxied epoll_create1 ret (from host) = %d\n", ret);
+	spin_unlock_proxy();
 	return ret;
 }
 
@@ -617,6 +683,7 @@ static uint64_t syscall_handler_epoll_ctl(int epfd, int op, int fd, uintptr_t ev
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_epoll_ctl;
 	sargs_SYS_epoll_ctl *args = (sargs_SYS_epoll_ctl *)proxy_syscall->data;
 
@@ -625,10 +692,12 @@ static uint64_t syscall_handler_epoll_ctl(int epfd, int op, int fd, uintptr_t ev
 	args->fd = fd;
 
 	copy_from_user(&args->event, (void *)event, sizeof(struct epoll_event));
-	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_epoll_ctl);
 
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_epoll_ctl);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
-	info("proxied epoll_ctl\n");
+
+	debug("proxied epoll_ctl\n");
+	spin_unlock_proxy();
 	return ret;
 }
 
@@ -637,6 +706,7 @@ static uint64_t syscall_handler_epoll_pwait(int epfd, uintptr_t events, int maxe
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
+	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_epoll_pwait;
 	sargs_SYS_epoll_pwait *args = (sargs_SYS_epoll_pwait *)proxy_syscall->data;
 
@@ -645,10 +715,86 @@ static uint64_t syscall_handler_epoll_pwait(int epfd, uintptr_t events, int maxe
 	args->timeout = timeout; 
 
 	copy_from_user(&args->events, (void *) events, sizeof(struct epoll_event));
-	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_epoll_pwait);
+	// DEBUG("epoll_pwait: events = %p, size=%d\n", &args->events, sizeof(struct epoll_event));
 
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_epoll_pwait);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+
+	copy_to_user((void *) events, &args->events, sizeof(struct epoll_event));
+	// DEBUG("epoll_pwait: events = %p, size=%d\n", &args->events, sizeof(struct epoll_event));
+
 	info("proxied epoll_pwait\n");
+	spin_unlock_proxy();
+	return ret;
+}
+
+struct flock
+{
+  short int l_type;	/* Type of lock: F_RDLCK, F_WRLCK, or F_UNLCK.	*/
+  short int l_whence;	/* Where `l_start' is relative to (like `lseek').  */
+  int l_start;	/* Offset where the lock begins.  */
+  int l_len;	/* Size of the locked area; zero means until EOF.  */
+  int l_pid;	/* Process holding the lock.  */
+};
+
+#define F_GETLK	5	/* Get record locking info.  */
+#define F_SETLK	6	/* Set record locking info (non-blocking).  */
+#define F_SETLKW	7	/* Set record locking info (blocking).  */
+
+static uint64_t syscall_handler_fcntl_proxy(int fd, int cmd, uintptr_t arg)
+{
+	uint64_t ret = -1;
+	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+
+	LOG(fd);
+
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_fcntl;
+	sargs_SYS_fcntl *args = (sargs_SYS_fcntl *)proxy_syscall->data;
+	args->fd = fd;
+	args->cmd = cmd;
+
+	size_t totalsize;
+	if (cmd == F_SETLK || cmd == F_SETLKW || cmd == F_GETLK) {
+		debug("F_SETLK, F_SETLKW or F_GETLK: has_struct\n");
+		if (proxy_syscall_check_ptr_valid((uintptr_t)args->arg, sizeof(struct flock)) != 0) {
+			debug("Ptr not valid");
+			goto done;
+		}
+		copy_from_user((struct flock *)args->arg, (struct flock *)arg, sizeof(struct flock));
+		args->has_struct = 1;
+		totalsize = (sizeof(struct proxy_syscall) +
+                      sizeof(sargs_SYS_fcntl) + 
+                      sizeof(struct flock));
+	} else {
+		debug("no struct\n");
+		args->arg[0] = arg;
+    	args->has_struct = 0;
+		totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_fcntl);
+	}
+	
+	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+done:
+	debug("proxied fcntl\n");
+	spin_unlock_proxy();
+	return ret;
+}
+
+static uint64_t syscall_handler_close_proxy(int fd)
+{
+	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_close;
+	sargs_SYS_close *args = (sargs_SYS_close *)proxy_syscall->data;
+
+	args->fd = fd;
+
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_close);
+	uint64_t ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+
+	debug("proxied close\n");
+	spin_unlock_proxy();
 	return ret;
 }
 
@@ -894,13 +1040,27 @@ void syscall_handler(
 		break;
 
 	case SYS_fcntl:
-		info("syscall open\n");
-		ret = (u64)syscall_handler_fcntl(
-			(int)			regs[CTX_INDEX_a0],
-			(unsigned int)	regs[CTX_INDEX_a1],
-			(int)			regs[CTX_INDEX_a2]
-		);
-		info("end of syscall open\n");
+		info("syscall fcntl\n");
+		// LOG(regs[CTX_INDEX_a0]);
+		// LOG(regs[CTX_INDEX_a1]);
+		// LOG(regs[CTX_INDEX_a2]);
+		// if proxy IO, then proxy fcntl
+		if (proxy_IO) {
+			ret = (u64)syscall_handler_fcntl_proxy(
+				(int)			regs[CTX_INDEX_a0],
+				(int)	        regs[CTX_INDEX_a1],
+				(uintptr_t)		regs[CTX_INDEX_a2]
+			);
+		}
+		// else handle fcntl in emod_vfs
+		else {
+			ret = (u64)syscall_handler_fcntl(
+				(int)			regs[CTX_INDEX_a0],
+				(unsigned int)	regs[CTX_INDEX_a1],
+				(int)			regs[CTX_INDEX_a2]
+			);
+		}
+		info("end of syscall fcntl\n");
 		break;
 
 	case SYS_unlinkat:
@@ -949,16 +1109,22 @@ void syscall_handler(
 
 	case SYS_close:
 		info("syscall close\n");
-		if (is_stdio(regs[CTX_INDEX_a0])) {
-			ret = (u64)syscall_handler_close_stdio(
+		if (proxy_IO) {
+			ret = (u64)syscall_handler_close_proxy(
 				(int)regs[CTX_INDEX_a0]
 			);
 		} else {
-			ret = (u64)syscall_handler_close(
-				(int)regs[CTX_INDEX_a0]
-			);
+			if (is_stdio(regs[CTX_INDEX_a0])) {
+				ret = (u64)syscall_handler_close_stdio(
+					(int)regs[CTX_INDEX_a0]
+				);
+			} else {
+				ret = (u64)syscall_handler_close(
+					(int)regs[CTX_INDEX_a0]
+				);
+			}
 		}
-		info("end of syscall close\n");
+		debug("end of syscall close\n");
 		break;
 
 	case SYS_getdents:
@@ -1130,12 +1296,12 @@ void syscall_handler(
 		
 		if (tid == 1UL) {
 			set_s_timer();
-			DEBUG("exit enclave (main thread)\n");
+			debug("exit enclave (main thread)\n");
 			__ecall_ebi_exit(EXIT_ENCLAVE);
 			__builtin_unreachable();
 		} else {			
             clear_child_tid = (u32 *)__ecall_ebi_get_clear_child_tid();
-			DEBUG("exit thread %lu with clear_child_tid = 0x%lx\n", (u64)tid, clear_child_tid);
+			debug("exit thread %lu with clear_child_tid = 0x%lx\n", (u64)tid, clear_child_tid);
             // When a thread whose clear_child_tid is not NULL terminates,
 			// then, if the thread is sharing memory with other threads, 
 			// then 0 is written at the address specified in clear_child_tid
@@ -1347,13 +1513,21 @@ void syscall_handler(
 
 	case SYS_getsockname:
 		info("syscall getsockname\n");
-		ret = (u64)syscall_handler_getsockname();
+		ret = (u64)syscall_handler_getsockname(
+			(int)		regs[CTX_INDEX_a0],
+			(uintptr_t)	regs[CTX_INDEX_a1],
+			(uintptr_t) regs[CTX_INDEX_a2]
+		);
 		info("end of syscall getsockname\n");
 		break;
 
 	case SYS_getpeername:
-		info("syscall getpeername\n");
-		ret = (u64)syscall_handler_getpeername();
+		DEBUG("syscall getpeername\n");
+		ret = (u64)syscall_handler_getpeername(
+			(int)		regs[CTX_INDEX_a0],
+			(uintptr_t)	regs[CTX_INDEX_a1],
+			(uintptr_t) regs[CTX_INDEX_a2]
+		);
 		info("end of syscall getpeername\n");
 		break;
 
@@ -1486,6 +1660,7 @@ void syscall_handler(
 	case 157: // setsid
 	case 166: // umask
 	case 167: // prctl
+	case 223: // fadvise64_64
 	case 226: // mprotect
 	case 227: // msync
 	case 233: // madvise
