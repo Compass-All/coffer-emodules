@@ -116,6 +116,7 @@
 #define SYS_sendmsg 		211
 #define SYS_recvmsg 		212
 #define SYS_readahead 		213
+#define SYS_accept4 		242
 /*******************************/
 
 #define SYS_brk 			214
@@ -381,7 +382,7 @@ static uint64_t syscall_handler_listen(int sockfd, int backlog)
 	return ret;
 }
 
-static uint64_t syscall_handler_accept(int sockfd, uintptr_t addr, uintptr_t addrlen)
+static uint64_t syscall_handler_accept4(int sockfd, uintptr_t addr, uintptr_t addrlen, int flags)
 {
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
@@ -392,10 +393,16 @@ static uint64_t syscall_handler_accept(int sockfd, uintptr_t addr, uintptr_t add
 	sargs_SYS_accept4 *args = (sargs_SYS_accept4 *) proxy_syscall->data;
 
 	args->sockfd = sockfd;
-	copy_from_user(&args->addrlen, (void *) addrlen, sizeof(socklen_t));
-	copy_from_user(&args->addr, (void *) addr, args->addrlen);
+	args->flags = flags;
 
-	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_accept);
+	copy_from_user(&args->addrlen, (void *) addrlen, sizeof(socklen_t));
+  	copy_from_user(&args->addr, (void *) addr, args->addrlen);
+
+	if(args->addrlen > sizeof(struct sockaddr_storage)) {
+    	return ret; 
+  	}
+
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_accept4);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 	DEBUG("proxied syscall accept ret (from host): %d\r\n", ret);
 	
@@ -1493,10 +1500,12 @@ void syscall_handler(
 
 	case SYS_accept:
 		info("syscall accept\n");
-		ret = (u64)syscall_handler_accept(
+		// accept4(int sockfd, uintptr_t addr, uintptr_t addrlen, int flags)
+		ret = (u64)syscall_handler_accept4(
 			(int)regs[CTX_INDEX_a0],
 			(uintptr_t)regs[CTX_INDEX_a1],
-			(uintptr_t)regs[CTX_INDEX_a2]
+			(uintptr_t)regs[CTX_INDEX_a2],
+			(int)	   0
 		);
 		info("end of syscall accept\n");
 		break;
@@ -1641,6 +1650,18 @@ void syscall_handler(
 			(int)	regs[CTX_INDEX_a3]
 		);
 		info("end of syscall epoll_pwait\n");
+		break;
+
+	case SYS_accept4:  // 242
+		DEBUG("syscall accept4\n");
+		// accept4(int sockfd, uintptr_t addr, uintptr_t addrlen, int flags)
+		ret = (u64)syscall_handler_accept4(
+			(int)		regs[CTX_INDEX_a0],
+			(uintptr_t)	regs[CTX_INDEX_a1],
+			(uintptr_t)	regs[CTX_INDEX_a2],
+			(int)		regs[CTX_INDEX_a3]
+		);
+		info("end of syscall accept4\n");
 		break;
 
 // omitted syscalls
