@@ -502,6 +502,7 @@ static uint64_t syscall_handler_sendto(
 		args->dest_addr_is_null = 0; 
 		args->addrlen = addrlen;
 		if(proxy_syscall_check_ptr_valid((uintptr_t)&args->dest_addr, args->addrlen) != 0){
+			DEBUG("Ptr is invalid\n");
 			goto done;
 		}
 		copy_from_user(&args->dest_addr, (void *) dest_addr, args->addrlen);
@@ -515,7 +516,8 @@ static uint64_t syscall_handler_sendto(
 
 	/* Copy message in buf to untrusted memory */
 	if(proxy_syscall_check_ptr_valid((uintptr_t)args->buf, len) != 0){
-    	goto done;
+    	DEBUG("Ptr is invalid\n");
+		goto done;
   	}	
 	copy_from_user(&args->buf, (void *) buf, len);
 	info("proxied syscall sendto buf: %s \r\n", &args->buf);
@@ -549,10 +551,12 @@ static uint64_t syscall_handler_recvfrom(
 	if (src_addr != 0) {
 		args->src_addr_is_null = 0; 
 		if(proxy_syscall_check_ptr_valid((uintptr_t)&args->addrlen, sizeof(socklen_t)) != 0){
+			DEBUG("Ptr is invalid\n");
 			goto done;
 		}
 		copy_from_user(&args->addrlen, (void *) addrlen, sizeof(socklen_t));
 		if(proxy_syscall_check_ptr_valid((uintptr_t)&args->src_addr, args->addrlen) != 0){
+			DEBUG("Ptr is invalid\n");
 			goto done;
 		}
 		copy_from_user(&args->src_addr, (void *) src_addr, args->addrlen);
@@ -565,7 +569,8 @@ static uint64_t syscall_handler_recvfrom(
 	}
 
 	if(proxy_syscall_check_ptr_valid((uintptr_t)args->buf, len) != 0){
-    	goto done;
+    	DEBUG("Ptr is invalid\n");
+		goto done;
   	}
 	size_t totalsize = sizeof(struct proxy_info) + sizeof(sargs_SYS_recvfrom);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
@@ -602,6 +607,7 @@ static uint64_t syscall_handler_setsockopt(
 	}
 
 	if(proxy_syscall_check_ptr_valid((uintptr_t)&args->option_value, option_len) != 0){
+		DEBUG("Ptr is invalid\n");
 		goto done;
 	}
 
@@ -721,16 +727,20 @@ static uint64_t syscall_handler_epoll_pwait(int epfd, uintptr_t events, int maxe
 	args->maxevents = maxevents;
 	args->timeout = timeout; 
 
-	copy_from_user(&args->events, (void *) events, sizeof(struct epoll_event));
-	// DEBUG("epoll_pwait: events = %p, size=%d\n", &args->events, sizeof(struct epoll_event));
+	if (proxy_syscall_check_ptr_valid((uintptr_t)&args->events, maxevents * sizeof(struct epoll_event)) != 0) {
+		DEBUG("Ptr not valid\n");
+		goto done;
+	}
 
-	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_epoll_pwait);
+	copy_from_user(&args->events, (void *) events, maxevents * sizeof(struct epoll_event));
+
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_epoll_pwait) + maxevents * sizeof(struct epoll_event);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 
-	copy_to_user((void *) events, &args->events, sizeof(struct epoll_event));
-	// DEBUG("epoll_pwait: events = %p, size=%d\n", &args->events, sizeof(struct epoll_event));
+	copy_to_user((void *) events, &args->events, maxevents * sizeof(struct epoll_event));
 
-	info("proxied epoll_pwait\n");
+	// info("proxied epoll_pwait epfd=%d, ret=%d\n", args->epfd, ret);
+done:
 	spin_unlock_proxy();
 	return ret;
 }
@@ -765,7 +775,7 @@ static uint64_t syscall_handler_fcntl_proxy(int fd, int cmd, uintptr_t arg)
 	if (cmd == F_SETLK || cmd == F_SETLKW || cmd == F_GETLK) {
 		debug("F_SETLK, F_SETLKW or F_GETLK: has_struct\n");
 		if (proxy_syscall_check_ptr_valid((uintptr_t)args->arg, sizeof(struct flock)) != 0) {
-			debug("Ptr not valid");
+			DEBUG("Ptr not valid");
 			goto done;
 		}
 		copy_from_user((struct flock *)args->arg, (struct flock *)arg, sizeof(struct flock));

@@ -159,8 +159,7 @@ uintptr_t proxy_syscall_to_host(
         return -1;
     }
 
-    // DEBUG: proxy syscall should be complete
-
+    // DEBUG: proxy syscall should be completed
     uintptr_t return_ptr;
     size_t return_len;
     
@@ -169,27 +168,10 @@ uintptr_t proxy_syscall_to_host(
         return -1;
     }
 
-    // // debug for layout
-    // info("********* debug for layout **********\n");
-    // show(&(proxy_info->call_arg_offset));
-    // show(&(proxy_info->call_arg_size));
-    
-    // show(&(proxy_info->return_data.call_status));
-    // show(&(proxy_info->return_data.call_ret_offset));
-    // show(&(proxy_info->return_data.call_ret_size));
-
-    // // debug for value
-    // info("********* debug for value **********\n");
-    // show(proxy_info->call_arg_offset);
-    // show(proxy_info->call_arg_size);
-
     show(proxy_info->return_data.call_status);
     show(proxy_info->return_data.call_ret_offset);
     show(proxy_info->return_data.call_ret_size);
 
-    // for (int counter = 0; counter < 64; counter++) {
-    //     info("value = 0x%x\n", ((char *)shared_buffer)[counter]);
-    // }
     show(return_ptr);
     show(return_len);
     info("return value = 0x%lx\n", *(uintptr_t*)return_ptr);
