@@ -143,7 +143,10 @@ static emod_uart_t emod_uart;
 static emod_futex_t emod_futex;
 
 // u64 coffer_pid = 0;
-int proxy_IO = 0;
+// int proxy_IO = 0;
+// fd_proxy_map_t fd_proxy_map;
+#define MAX_FD_NUM 1024
+int fd_proxy_map[1024] = {0};
 
 static void load_emod_vfs()
 {
@@ -685,8 +688,10 @@ static uint64_t syscall_handler_epoll_create1(int size)
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_epoll_create1);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 
-	debug("proxied epoll_create1\n");
-	debug("proxied epoll_create1 ret (from host) = %d\n", ret);
+	if (ret > 0) 
+		fd_proxy_map[ret] = 1;
+
+	DEBUG("proxied epoll_create1 ret (from host) = %d\n", ret);
 	spin_unlock_proxy();
 	return ret;
 }
@@ -793,6 +798,74 @@ static uint64_t syscall_handler_fcntl_proxy(int fd, int cmd, uintptr_t arg)
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 done:
 	debug("proxied fcntl\n");
+	spin_unlock_proxy();
+	return ret;
+}
+
+static uint64_t syscall_handler_read_proxy(int fd, void *buf, size_t len)
+{
+	uint64_t ret = -1;
+	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+	DEBUG("fd = %d, len = %d\n", fd, len);
+
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_read;
+	sargs_SYS_read *args = (sargs_SYS_read *)proxy_syscall->data;
+
+	args->fd = fd;
+	args->len = len;
+
+	if (proxy_syscall_check_ptr_valid((uintptr_t)args->buf, len) != 0) {
+		DEBUG("Ptr not valid\n");
+		goto done;
+	}
+	
+	size_t totalsize = (sizeof(struct proxy_syscall) + 
+						sizeof(sargs_SYS_read) +
+						len);
+	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+	
+	if ((int)ret < 0) {
+		DEBUG("ret (from Host) < 0\n");
+		goto done;
+	}
+
+	copy_from_user(buf, args->buf, ret > len? len: ret);
+
+done:
+	debug("proxied read from fd=%d (size = %u) ret = %d\n", fd, len, ret);
+	spin_unlock_proxy();
+	return ret;
+}
+
+static uint64_t syscall_handler_write_proxy(int fd, void *buf, size_t len)
+{
+	uint64_t ret = -1;
+	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+	DEBUG("fd = %d, len = %d\n", fd, len);
+
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_write;
+	sargs_SYS_write *args = (sargs_SYS_write *)proxy_syscall->data;
+
+	args->fd = fd;
+	args->len = len;
+
+	if (proxy_syscall_check_ptr_valid((uintptr_t)args->buf, len) != 0) {
+		DEBUG("Ptr not valid\n");
+		goto done;
+	}
+	
+	copy_from_user(args->buf, buf, len);
+
+	size_t totalsize = (sizeof(struct proxy_syscall) + 
+						sizeof(sargs_SYS_write) +
+						len);
+	
+	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+
+done:
+	debug("proxied write to fd=%d (size=%u) ret = %d\n", fd, len, ret);
 	spin_unlock_proxy();
 	return ret;
 }
@@ -1035,6 +1108,7 @@ void syscall_handler(
     u64 tid;
     u32 *clear_child_tid;
 	u64 ret = 0;
+	int fd = -1;
 
 	debug("---------------\n");
 
@@ -1058,11 +1132,9 @@ void syscall_handler(
 
 	case SYS_fcntl:
 		info("syscall fcntl\n");
-		// LOG(regs[CTX_INDEX_a0]);
-		// LOG(regs[CTX_INDEX_a1]);
-		// LOG(regs[CTX_INDEX_a2]);
+		fd = (int) regs[CTX_INDEX_a0];
 		// if proxy IO, then proxy fcntl
-		if (proxy_IO) {
+		if (fd >= 0 && fd_proxy_map[fd]) {
 			ret = (u64)syscall_handler_fcntl_proxy(
 				(int)			regs[CTX_INDEX_a0],
 				(int)	        regs[CTX_INDEX_a1],
@@ -1126,10 +1198,12 @@ void syscall_handler(
 
 	case SYS_close:
 		info("syscall close\n");
-		if (proxy_IO) {
+		fd = (int)regs[CTX_INDEX_a0];
+		if (fd >= 0 && fd_proxy_map[fd]) {
 			ret = (u64)syscall_handler_close_proxy(
 				(int)regs[CTX_INDEX_a0]
 			);
+			fd_proxy_map[fd] = 0;  // reset
 		} else {
 			if (is_stdio(regs[CTX_INDEX_a0])) {
 				ret = (u64)syscall_handler_close_stdio(
@@ -1176,12 +1250,23 @@ void syscall_handler(
 		break;
 
 	case SYS_read:
-		info("syscall read\n");
-		ret = (u64)syscall_handler_read(
-			(int)		regs[CTX_INDEX_a0],
-			(void *)	regs[CTX_INDEX_a1],
-			(size_t)	regs[CTX_INDEX_a2]
-		);
+		DEBUG("syscall read\n");
+		fd = (int)regs[CTX_INDEX_a0];
+		LOG(fd);
+		if (fd >= 0 && fd_proxy_map[fd]) {
+			DEBUG("proxy read (fd = %d)\n", fd);
+			ret = (u64)syscall_handler_read_proxy(
+				(int)		regs[CTX_INDEX_a0],
+				(void *)	regs[CTX_INDEX_a1],
+				(size_t)	regs[CTX_INDEX_a2]
+			);
+		} else {
+			ret = (u64)syscall_handler_read(
+				(int)		regs[CTX_INDEX_a0],
+				(void *)	regs[CTX_INDEX_a1],
+				(size_t)	regs[CTX_INDEX_a2]
+			);
+		}
 		info("end of syscall read\n");
 		break;
 	
@@ -1220,21 +1305,32 @@ void syscall_handler(
 		break;
 
 	case SYS_write:
-		info("syscall write\n");
-		if (is_stdio(regs[CTX_INDEX_a0])) {
-			ret = (u64)syscall_handler_write_stdio(
+		DEBUG("syscall write\n");
+		fd = (int)regs[CTX_INDEX_a0];
+		LOG(fd);
+		if (fd >= 0 && fd_proxy_map[fd]) {
+			DEBUG("proxy write (fd = %d)\n", fd);
+			ret = (u64)syscall_handler_write_proxy(
 				(int)			regs[CTX_INDEX_a0],
-				(const char *)	regs[CTX_INDEX_a1],
+				(void *)	    regs[CTX_INDEX_a1],
 				(size_t)		regs[CTX_INDEX_a2]
 			);
 		} else {
-			ret = (u64)syscall_handler_write(
-				(int)			regs[CTX_INDEX_a0],
-				(const void *)	regs[CTX_INDEX_a1],
-				(size_t)		regs[CTX_INDEX_a2]
-			);
+			if (is_stdio(regs[CTX_INDEX_a0])) {
+				ret = (u64)syscall_handler_write_stdio(
+					(int)			regs[CTX_INDEX_a0],
+					(const char *)	regs[CTX_INDEX_a1],
+					(size_t)		regs[CTX_INDEX_a2]
+				);
+			} else {
+				ret = (u64)syscall_handler_write(
+					(int)			regs[CTX_INDEX_a0],
+					(const void *)	regs[CTX_INDEX_a1],
+					(size_t)		regs[CTX_INDEX_a2]
+				);
+			}
 		}
-		info("end of syscall write\n");
+		DEBUG("end of syscall write\n");
 		break;
 
 	case SYS_fstat:
@@ -1480,6 +1576,10 @@ void syscall_handler(
 			(int)regs[CTX_INDEX_a1],
 			(int)regs[CTX_INDEX_a2]
 		);
+
+		if (ret > 0)
+			fd_proxy_map[ret] = 1;
+
 		info("end of syscall socket\n");
 		break;
 
@@ -1517,6 +1617,10 @@ void syscall_handler(
 			(uintptr_t)regs[CTX_INDEX_a2],
 			(int)	   0
 		);
+
+		if (ret > 0)
+			fd_proxy_map[ret] = 1;
+ 
 		info("end of syscall accept\n");
 		break;
 
@@ -1628,7 +1732,13 @@ void syscall_handler(
 		ret = (u64)syscall_handler_pipe2(
 			(int *)		regs[CTX_INDEX_a0]
 		);
-		// panic("unimplemented");
+		int *fds = (int *)regs[CTX_INDEX_a0];
+
+		if (ret == 0) {
+			fd_proxy_map[fds[0]] = 1;
+			fd_proxy_map[fds[1]] = 1;
+		}
+
 		info("end of syscall pipe2\n");
 		break;
 
@@ -1671,6 +1781,11 @@ void syscall_handler(
 			(uintptr_t)	regs[CTX_INDEX_a2],
 			(int)		regs[CTX_INDEX_a3]
 		);
+
+		if (ret > 0) {
+			fd_proxy_map[ret] = 1;
+		}
+
 		info("end of syscall accept4\n");
 		break;
 

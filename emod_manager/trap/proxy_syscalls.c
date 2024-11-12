@@ -16,7 +16,6 @@
 extern uint64_t shared_buffer_pa;
 static uintptr_t shared_buffer = SHARED_BUFFER_START;
 static size_t shared_buffer_size = PARTITION_SIZE;
-extern int proxy_IO;
 
 uintptr_t
 proxy_syscall_data_ptr() {
@@ -124,18 +123,12 @@ int proxy_syscall_setup_ret(
 }
 
 
-// As for now, we assume the syscalls be proxied are all IO syscalls.
-// So set proxy_IO = 1
 uintptr_t proxy_syscall_to_host(
     struct proxy_syscall* syscall_data_ptr,
     size_t data_len
 ){
     int ret;
     struct proxy_info* proxy_info = (struct proxy_info*)shared_buffer; // init shared buffer at the boot stage
-
-    if (!proxy_IO) {
-        proxy_IO = 1;
-    }
 
     proxy_info->return_data.call_status = CALL_STATUS_ONGOING;
     debug("set call status ONGOING\n");
