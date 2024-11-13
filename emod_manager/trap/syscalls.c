@@ -331,7 +331,7 @@ static uint64_t syscall_handler_socket(int domain, int type, int protocol)
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_socket);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 
-	DEBUG("proxied socket, ret (from host) = %d \r\n", ret);
+	info("proxied socket, ret (from host) = %d \r\n", ret);
 	spin_unlock_proxy();
 	return ret; 
 }
@@ -390,7 +390,6 @@ static uint64_t syscall_handler_accept4(int sockfd, uintptr_t addr, uintptr_t ad
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
-	LOG(proxy_syscall);
 	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_accept4;
 	sargs_SYS_accept4 *args = (sargs_SYS_accept4 *) proxy_syscall->data;
@@ -407,8 +406,16 @@ static uint64_t syscall_handler_accept4(int sockfd, uintptr_t addr, uintptr_t ad
 
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_accept4);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
-	DEBUG("proxied syscall accept ret (from host): %d\r\n", ret);
+	info("proxied syscall accept ret (from host): %d\r\n", ret);
 	
+	if (ret < 0) {
+		LOG(sockfd);
+		LOG(addr);
+		LOG(addrlen);
+		LOG(flags);
+		DEBUG("accept failed with ret = %d\n", ret);	
+	}
+
 	spin_unlock_proxy();
 	return ret;
 }
@@ -480,7 +487,7 @@ static uint64_t syscall_handler_getpeername(int sockfd, uintptr_t addr, uintptr_
 
 	copy_to_user((void *) addr, &args->addr, args->addrlen > *(socklen_t*)addrlen ? *(socklen_t*)addrlen : args->addrlen); 
 	copy_to_user((void *) addrlen, &args->addrlen, sizeof(socklen_t)); 
-	DEBUG("proxied getpeername: sockfd: %d, ret: %d\r\n", args->sockfd, ret);
+	info("proxied getpeername: sockfd: %d, ret: %d\r\n", args->sockfd, ret);
 	spin_unlock_proxy();
 	return ret;
 }
@@ -624,7 +631,7 @@ static uint64_t syscall_handler_setsockopt(
   	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 
 done:
-    DEBUG("proxied setsockopt: %d \r\n", ret);
+    info("proxied setsockopt: %d \r\n", ret);
     spin_unlock_proxy();
 	return ret; 
 }
@@ -691,7 +698,7 @@ static uint64_t syscall_handler_epoll_create1(int size)
 	if (ret > 0) 
 		fd_proxy_map[ret] = 1;
 
-	DEBUG("proxied epoll_create1 ret (from host) = %d\n", ret);
+	info("proxied epoll_create1 ret (from host) = %d\n", ret);
 	spin_unlock_proxy();
 	return ret;
 }
@@ -768,8 +775,6 @@ static uint64_t syscall_handler_fcntl_proxy(int fd, int cmd, uintptr_t arg)
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 
-	LOG(fd);
-
 	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_fcntl;
 	sargs_SYS_fcntl *args = (sargs_SYS_fcntl *)proxy_syscall->data;
@@ -806,7 +811,6 @@ static uint64_t syscall_handler_read_proxy(int fd, void *buf, size_t len)
 {
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
-	DEBUG("fd = %d, len = %d\n", fd, len);
 
 	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_read;
@@ -842,7 +846,6 @@ static uint64_t syscall_handler_write_proxy(int fd, void *buf, size_t len)
 {
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
-	DEBUG("fd = %d, len = %d\n", fd, len);
 
 	spin_lock_proxy();
 	proxy_syscall->syscall_num = SYS_write;
@@ -867,6 +870,40 @@ static uint64_t syscall_handler_write_proxy(int fd, void *buf, size_t len)
 done:
 	debug("proxied write to fd=%d (size=%u) ret = %d\n", fd, len, ret);
 	spin_unlock_proxy();
+	return ret;
+}
+
+static uint64_t syscall_handler_writev_proxy(int fd, const struct iovec *iov, int iovcnt){
+	int i = 0;
+	uintptr_t ret = 0;
+	size_t total = 0;
+	debug("writev: reuse write with fd = %d\n", fd);
+	for (i = 0; i < iovcnt && ret >= 0; i++) {
+		// struct iovec iov_local;
+		ret = syscall_handler_write_proxy(fd, iov[i].iov_base, iov[i].iov_len);
+		if (ret < 0) {
+			return ret;
+		}
+		total += ret;
+	}
+	debug("proxied writev to fd=%d (size=%u) ret = %d\n", fd, total, ret);
+	return ret;
+}
+
+static uint64_t syscall_handler_readv_proxy(int fd, const struct iovec *iov, int iovcnt){
+	int i = 0;
+	uintptr_t ret = 0;
+	size_t total = 0;
+	debug("readv: reuse read with fd = %d\n", fd);
+	for (i = 0; i < iovcnt && ret >= 0; i++) {
+		// struct iovec iov_local;
+		ret = syscall_handler_read_proxy(fd, iov[i].iov_base, iov[i].iov_len);
+		if (ret < 0) {
+			return ret;
+		}
+		total += ret;
+	}
+	debug("proxied readv from fd=%d (size=%u) ret = %d\n", fd, total, ret);
 	return ret;
 }
 
@@ -1215,7 +1252,7 @@ void syscall_handler(
 				);
 			}
 		}
-		debug("end of syscall close\n");
+		info("end of syscall close\n");
 		break;
 
 	case SYS_getdents:
@@ -1250,11 +1287,10 @@ void syscall_handler(
 		break;
 
 	case SYS_read:
-		DEBUG("syscall read\n");
+		info("syscall read\n");
 		fd = (int)regs[CTX_INDEX_a0];
-		LOG(fd);
 		if (fd >= 0 && fd_proxy_map[fd]) {
-			DEBUG("proxy read (fd = %d)\n", fd);
+			debug("proxy read (fd = %d)\n", fd);
 			ret = (u64)syscall_handler_read_proxy(
 				(int)		regs[CTX_INDEX_a0],
 				(void *)	regs[CTX_INDEX_a1],
@@ -1283,33 +1319,52 @@ void syscall_handler(
 
 	case SYS_readv:
 		info("syscall readv\n");
-		ret = (u64)syscall_handler_readv(
-			(int)					regs[CTX_INDEX_a0],
-			(const struct iovec *)	regs[CTX_INDEX_a1],
-			(int)					regs[CTX_INDEX_a2]
-		);
+		fd = (int)regs[CTX_INDEX_a0];
+		if (fd >= 0 && fd_proxy_map[fd]) {
+			debug("proxy readv syscall fd = %d\n", fd);
+			ret = (u64)syscall_handler_readv_proxy(
+				(int)					regs[CTX_INDEX_a0],
+				(const struct iovec *)	regs[CTX_INDEX_a1],
+				(int)					regs[CTX_INDEX_a2]
+			);
+		} else {
+			ret = (u64)syscall_handler_readv(
+				(int)					regs[CTX_INDEX_a0],
+				(const struct iovec *)	regs[CTX_INDEX_a1],
+				(int)					regs[CTX_INDEX_a2]
+			);
+		}
 		info("end of syscall readv\n");
 		break;
 
 	case SYS_writev:
 		info("syscall writev\n");
 		// time0 = read_csr(cycle);
-		ret = (u64)syscall_handler_writev(
-			(int)					regs[CTX_INDEX_a0],
-			(const struct iovec *)	regs[CTX_INDEX_a1],
-			(int)					regs[CTX_INDEX_a2]
-		);
+		fd = (int)regs[CTX_INDEX_a0];
+		if (fd >= 0 && fd_proxy_map[fd]) {
+			debug("proxy writev syscall fd = %d\n", fd);
+			ret = (u64)syscall_handler_writev_proxy(
+				(int)					regs[CTX_INDEX_a0],
+				(const struct iovec *)	regs[CTX_INDEX_a1],
+				(int)					regs[CTX_INDEX_a2]
+			);
+		} else {
+			ret = (u64)syscall_handler_writev(
+				(int)					regs[CTX_INDEX_a0],
+				(const struct iovec *)	regs[CTX_INDEX_a1],
+				(int)					regs[CTX_INDEX_a2]
+			);
+		}
 		// time1 = read_csr(cycle);
 		// printf("syscall %ld cycles = %ld\n", syscall_num, time1 - time0);
 		info("end of syscall writev\n");
 		break;
 
 	case SYS_write:
-		DEBUG("syscall write\n");
+		info("syscall write\n");
 		fd = (int)regs[CTX_INDEX_a0];
-		LOG(fd);
 		if (fd >= 0 && fd_proxy_map[fd]) {
-			DEBUG("proxy write (fd = %d)\n", fd);
+			debug("proxy write (fd = %d)\n", fd);
 			ret = (u64)syscall_handler_write_proxy(
 				(int)			regs[CTX_INDEX_a0],
 				(void *)	    regs[CTX_INDEX_a1],
@@ -1330,7 +1385,7 @@ void syscall_handler(
 				);
 			}
 		}
-		DEBUG("end of syscall write\n");
+		info("end of syscall write\n");
 		break;
 
 	case SYS_fstat:
@@ -1645,7 +1700,7 @@ void syscall_handler(
 		break;
 
 	case SYS_getpeername:
-		DEBUG("syscall getpeername\n");
+		info("syscall getpeername\n");
 		ret = (u64)syscall_handler_getpeername(
 			(int)		regs[CTX_INDEX_a0],
 			(uintptr_t)	regs[CTX_INDEX_a1],
@@ -1773,7 +1828,7 @@ void syscall_handler(
 		break;
 
 	case SYS_accept4:  // 242
-		DEBUG("syscall accept4\n");
+		info("syscall accept4\n");
 		// accept4(int sockfd, uintptr_t addr, uintptr_t addrlen, int flags)
 		ret = (u64)syscall_handler_accept4(
 			(int)		regs[CTX_INDEX_a0],
