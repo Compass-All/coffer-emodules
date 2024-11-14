@@ -285,15 +285,72 @@ static int syscall_handler_uname(struct utsname *buf)
 	return 0;
 }
 
+static uint64_t syscall_handler_prlimit64_proxy(pid_t pid, int resource,
+		const struct rlimit *new_limit, struct rlimit *old_limit)
+{
+	uint64_t ret = -1;
+	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_prlimit64;
+	sargs_SYS_prlimit64 *args = (sargs_SYS_prlimit64 *) proxy_syscall->data;
+
+	args->pid = pid;
+	args->resource = resource;
+
+	if (new_limit) {
+		args->new_limit_is_null = 0;
+		copy_from_user((void *)&args->new_limit, (void *)new_limit, sizeof(struct rlimit));
+	}
+		
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_prlimit64);
+	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+	
+	if (old_limit) {
+		args->old_limit_is_null = 0;
+		copy_to_user((void *)old_limit, (void *)&args->old_limit, sizeof(struct rlimit));
+	}
+
+	debug("proxied syscall prlimit4 ret (from host): %d\r\n", ret);
+	spin_unlock_proxy();
+	return ret;
+}
+
 static int syscall_handler_prlimit64(pid_t pid, int resource,
 		const struct rlimit *new_limit, struct rlimit *old_limit)
 {
-	if (old_limit) {
-		old_limit->rlim_cur = RLIM_INFINITY;
-		old_limit->rlim_max = RLIM_INFINITY;
-	}
+	// For our prototype, this syscall is not proxied to Host
+	// and no resource limits for Enclavenow
+	int ret = 0;
+	switch (resource) {
+		case RLIMIT_NOFILE:  // to make it compatible with host for proxied syscalls
+			if (new_limit) {
+				debug("setrlimit with rlim_cur = 0x%lx rlim_max = 0x%lx\n",
+					new_limit->rlim_cur, new_limit->rlim_max);
+			}
+			ret = syscall_handler_prlimit64_proxy(pid, resource, new_limit, old_limit);
+			if (old_limit)
+				debug("rlim_cur = 0x%lx rlim_max = 0x%lx\n",
+					old_limit->rlim_cur, old_limit->rlim_max);
+			break;
+		default:
+			// If the new_limit argument is a not NULL, then the rlimit 
+			// structure to which it points is used to set new values for 
+			// the soft and hard limits for resource.
+			if (new_limit) {
+				return ret;
+			}
 
-	return 0;
+			// If the old_limit argument is a not NULL, then a successful 
+			// call places soft and hard limits for resource in the rlimit
+			// structure pointed to by old_limit.	
+			if (old_limit) {
+				old_limit->rlim_cur = RLIM_INFINITY;
+				old_limit->rlim_max = RLIM_INFINITY;
+			}
+			break;
+	}
+	return ret;
 }
 
 static int syscall_handler_sysinfo(struct sysinfo *info)
@@ -406,15 +463,7 @@ static uint64_t syscall_handler_accept4(int sockfd, uintptr_t addr, uintptr_t ad
 
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_accept4);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
-	info("proxied syscall accept ret (from host): %d\r\n", ret);
-	
-	if (ret < 0) {
-		LOG(sockfd);
-		LOG(addr);
-		LOG(addrlen);
-		LOG(flags);
-		DEBUG("accept failed with ret = %d\n", ret);	
-	}
+	info("proxied syscall accept4 ret (from host): %d\r\n", ret);
 
 	spin_unlock_proxy();
 	return ret;
