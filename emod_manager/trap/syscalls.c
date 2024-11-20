@@ -442,8 +442,9 @@ static uint64_t syscall_handler_listen(int sockfd, int backlog)
 	return ret;
 }
 
-static uint64_t syscall_handler_accept4(int sockfd, uintptr_t addr, uintptr_t addrlen, int flags)
+static uint64_t syscall_handler_accept4(int sockfd, struct sockaddr *addr, socklen_t *addrlen, int flags)
 {
+	// addr and addlen are nullable pointers in user space.
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 	
@@ -453,18 +454,35 @@ static uint64_t syscall_handler_accept4(int sockfd, uintptr_t addr, uintptr_t ad
 
 	args->sockfd = sockfd;
 	args->flags = flags;
+	
+	// When addr is NULL, nothing is filled in;
+	// in this case, addrlen is not used, and should also be NULL.
+	// args->addr = NULL;
+	if (addrlen) {
+		args->addrlen_is_null = 0;
+		copy_from_user((void *)&args->addrlen, (void *) addrlen, sizeof(socklen_t));
+	} else {
+		args->addrlen_is_null = 1;
+	}
 
-	copy_from_user(&args->addrlen, (void *) addrlen, sizeof(socklen_t));
-  	copy_from_user(&args->addr, (void *) addr, args->addrlen);
-
-	if(args->addrlen > sizeof(struct sockaddr_storage)) {
-    	return ret; 
-  	}
+	if (addr) {
+		args->addr_is_null = 0;
+		copy_from_user((void *)&args->addr, (void *) addr, (unsigned long)args->addrlen);
+	} else {
+		args->addr_is_null = 1;
+	}
 
 	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_accept4);
 	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
 	info("proxied syscall accept4 ret (from host): %d\r\n", ret);
 
+	if (addrlen) {
+		copy_to_user((void *) addrlen, (void *)&args->addrlen, sizeof(socklen_t));
+	}
+	if (addr) {
+		copy_to_user((void *) addr, (void *)&args->addr, args->addrlen);
+	}
+	
 	spin_unlock_proxy();
 	return ret;
 }
@@ -1717,8 +1735,8 @@ void syscall_handler(
 		// accept4(int sockfd, uintptr_t addr, uintptr_t addrlen, int flags)
 		ret = (u64)syscall_handler_accept4(
 			(int)regs[CTX_INDEX_a0],
-			(uintptr_t)regs[CTX_INDEX_a1],
-			(uintptr_t)regs[CTX_INDEX_a2],
+			(struct sockaddr *)regs[CTX_INDEX_a1],
+			(socklen_t *)regs[CTX_INDEX_a2],
 			(int)	   0
 		);
 
@@ -1881,8 +1899,8 @@ void syscall_handler(
 		// accept4(int sockfd, uintptr_t addr, uintptr_t addrlen, int flags)
 		ret = (u64)syscall_handler_accept4(
 			(int)		regs[CTX_INDEX_a0],
-			(uintptr_t)	regs[CTX_INDEX_a1],
-			(uintptr_t)	regs[CTX_INDEX_a2],
+			(struct sockaddr *)regs[CTX_INDEX_a1],
+			(socklen_t *)regs[CTX_INDEX_a2],
 			(int)		regs[CTX_INDEX_a3]
 		);
 
