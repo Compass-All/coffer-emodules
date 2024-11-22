@@ -28,6 +28,18 @@ struct __dirstream
 
 struct task *main_task; /* we only have a single process */
 
+// skip fetching files from virtual filesystems
+#define MAX_DIR_LEN 8
+static const char no_copy_dir[][MAX_DIR_LEN] = {
+	"/dev",
+	"/proc",
+	"/sys",
+	"/run",
+	"/tmp",
+};
+
+const int NO_COPY_DIR_NUM = sizeof(no_copy_dir) / sizeof(no_copy_dir[0]);
+
 static size_t get_host_file_size(const char *pathname)
 {
 	u32 pathname_len = strlen(pathname);
@@ -99,17 +111,9 @@ static int fetch_from_host(const char *pathname)
 	info("Fetching file: %s\n", pathname);
 	u32 pathname_len = strlen(pathname);
 
-// skip fetching files from virtual filesystems
-// /dev, /proc, /sys, /run, /tmp etc.
-#define NO_COPY_DIR_NUM 5
-	const char *no_copy_dir[NO_COPY_DIR_NUM] = {
-		"/dev",
-		"/proc",
-		"/sys",
-		"/run",
-		"/tmp",
-	};
-	for (int i = 0; i < NO_COPY_DIR_NUM; i++) {
+	// skip fetching files from virtual filesystems
+	// /dev, /proc, /sys, /run, /tmp etc.
+	for (int i = 0; i < NO_COPY_DIR_NUM; i++) {	
 		const char *dir = no_copy_dir[i];
 		size_t dir_len = strlen(dir);
 		size_t cmp_len = dir_len > pathname_len ? pathname_len : dir_len;
