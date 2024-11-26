@@ -2,6 +2,7 @@
 #include <types.h>
 #include <emodules/emod_manager/emod_manager.h>
 #include <emodules/ecall.h>
+#include "message/short_message.h"
 #include <ebi_ecall.h>
 #include <enclave/enclave_ops.h>
 #include <memory/memory.h>
@@ -137,6 +138,9 @@ static vaddr_t init_shared_mem(usize number_of_partitions) {
 		pa = __ecall_ebi_shared_mem_alloc(number_of_partitions, &sug);
 		shared_buffer_pa = pa;
 	} while (pa == -1UL);
+
+	__ecall_ebi_suspend(INIT_SHARED_MEM | pa >> 12UL);
+
 	debug("allocated: 0x%lx, sug = 0x%lx\n", 
 					number_of_partitions, sug);
 
@@ -157,16 +161,11 @@ static vaddr_t init_shared_mem(usize number_of_partitions) {
 	// update shared_mem_top
 	shared_mem_top += number_of_partitions * PARTITION_SIZE;
 
-	// 2. write and read shared buffer
+	// 2. init
 	for (int i = 0; i < number_of_partitions; i++) {
 		memset((void *)(va + i * PARTITION_SIZE), 0, PARTITION_SIZE);
 	}
 
-	for (int i = 0; i < number_of_partitions; i++) {
-		info("read 0x%lx\n", *(uint64_t *)va);
-	}
-	info("end of syscall test\n");
-	
 	// Debug
 	// __ebi_call(
 	// 	SBI_EXT_EBI,
@@ -252,7 +251,7 @@ void emain_lower_half()
 	init_csr(elf_entry, umode_stack_top);
 
 	/* prepare shared buffer for proxying network syscalls */
-	init_shared_mem(2);
+	init_shared_mem(1);
 
 	emod_manager_init();
 	// emod_manager_test();
