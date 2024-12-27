@@ -992,6 +992,39 @@ static uint64_t syscall_handler_close_proxy(int fd)
 	return ret;
 }
 
+static uint64_t syscall_handler_fstatat_proxy(int dirfd, const char *pathname, struct stat *statbuf, int flags)
+{
+	DEBUG("proxy fstatat\n");
+	uint64_t ret = -1;
+	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_fstatat;
+	sargs_SYS_fstatat *args = (sargs_SYS_fstatat *)proxy_syscall->data;
+
+	args->dirfd = dirfd;
+	args->flags = flags;
+
+	if (proxy_syscall_check_ptr_valid((uintptr_t)args->pathname, PATH_MAX) != 0) {
+		DEBUG("Ptr not valid\n");
+		goto done;
+	}
+
+	copy_from_user((void *)args->pathname, (void *)pathname, PATH_MAX);
+
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_fstatat);
+	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+
+	if (ret == 0) {
+		copy_to_user((void *)statbuf, (void *)&args->stat, sizeof(struct stat));
+	}
+
+done:
+	debug("proxied fstatat\n");
+	spin_unlock_proxy();
+	return ret;
+}
+
 #if defined __QEMU__
 #define MTIME_PA_ALIGNED	0x101000UL
 #define MTIME_PA_OFFSET		0x0
@@ -1479,6 +1512,16 @@ void syscall_handler(
 			(struct stat *)	regs[CTX_INDEX_a2],
 			(int)			regs[CTX_INDEX_a3]
 		);
+		// DEBUG("fstatat (emod.vfs) ret = %ld\n", ret);
+		if (ret == -2) {  // 2 (ENOENT): No such file or directory
+			// if file not found, then try to proxy
+			ret = (u64)syscall_handler_fstatat_proxy(
+				(int)			regs[CTX_INDEX_a0],
+				(const char *)	regs[CTX_INDEX_a1],
+				(struct stat *)	regs[CTX_INDEX_a2],
+				(int)			regs[CTX_INDEX_a3]
+			);
+		}
 		info("end of syscall fstatat\n");
 		break;
 
