@@ -992,9 +992,32 @@ static uint64_t syscall_handler_close_proxy(int fd)
 	return ret;
 }
 
+static uint64_t syscall_handler_fstat_proxy(int fd, struct stat * statbuf)
+{
+	uint64_t ret = -1;
+	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
+
+	spin_lock_proxy();
+	proxy_syscall->syscall_num = SYS_fstat;
+	sargs_SYS_fstat *args = (sargs_SYS_fstat *)proxy_syscall->data;
+
+	args->fd = fd;
+
+	size_t totalsize = sizeof(struct proxy_syscall) + sizeof(sargs_SYS_fstat);
+	ret = proxy_syscall_to_host(proxy_syscall, totalsize);
+
+	if (ret == 0) {
+		copy_to_user((void *)statbuf, (void *)&args->stat, sizeof(struct stat));
+	}
+
+	debug("proxied fstat\n");
+	spin_unlock_proxy();
+	return ret;
+}
+
 static uint64_t syscall_handler_fstatat_proxy(int dirfd, const char *pathname, struct stat *statbuf, int flags)
 {
-	DEBUG("proxy fstatat\n");
+	debug("proxy fstatat\n");
 	uint64_t ret = -1;
 	struct proxy_syscall* proxy_syscall = (struct proxy_syscall*)proxy_syscall_data_ptr();
 
@@ -1500,6 +1523,13 @@ void syscall_handler(
 				(int)			regs[CTX_INDEX_a0],
 				(struct stat *)	regs[CTX_INDEX_a1]
 			);
+			if (ret == -2) {  // 2 (ENOENT): No such file or directory
+				// if file not found, then try to proxy
+				ret = (u64)syscall_handler_fstat_proxy(
+					(int)			regs[CTX_INDEX_a0],
+					(struct stat *)	regs[CTX_INDEX_a1]
+				);
+			}
 		}
 		info("end of syscall fstat\n");
 		break;
@@ -1589,7 +1619,7 @@ void syscall_handler(
                 *(u32 *)clear_child_tid = (u32)0;
                 load_emod_futex();
                 emod_futex.emod_futex_api.sys_futex_handler(
-                    (u32 *)clear_child_tid,
+                    (uint32_t *)clear_child_tid,
                     FUTEX_WAKE, 1, 0, 0, 0
                 );
             }
@@ -1601,20 +1631,20 @@ void syscall_handler(
 
     case SYS_futex:
         info("syscall futex\n");
-        show(regs[CTX_INDEX_a0]);
-		show(regs[CTX_INDEX_a1]);
-		show(regs[CTX_INDEX_a2]);
-		show(regs[CTX_INDEX_a3]);
-		show(regs[CTX_INDEX_a4]);
-		show(regs[CTX_INDEX_a5]);
+        show(regs[CTX_INDEX_a0]);  // uaddr
+		show(regs[CTX_INDEX_a1]);  // futex_op
+		show(regs[CTX_INDEX_a2]);  // val
+		show(regs[CTX_INDEX_a3]);  // timeout or val2
+		show(regs[CTX_INDEX_a4]);  // uaddr2
+		show(regs[CTX_INDEX_a5]);  // val3
         load_emod_futex();
         ret = (u64)emod_futex.emod_futex_api.sys_futex_handler(
-            (u32 *) regs[CTX_INDEX_a0],
-            (int)   regs[CTX_INDEX_a1],
-            (int)   regs[CTX_INDEX_a2],
-            (u64)   regs[CTX_INDEX_a3],
-            (u64)   regs[CTX_INDEX_a4],
-            (u64)   regs[CTX_INDEX_a5]
+            (uint32_t *) regs[CTX_INDEX_a0],
+            (int)        regs[CTX_INDEX_a1],
+            (uint32_t)   regs[CTX_INDEX_a2],
+            (uintptr_t)  regs[CTX_INDEX_a3],
+            (uint32_t *)   regs[CTX_INDEX_a4],
+            (uint32_t)   regs[CTX_INDEX_a5]
         );
         info("end of syscall futex\n");
         break;

@@ -223,7 +223,8 @@ void emain_lower_half()
 	init_umode_page_pool(
 		PAGE_UP(user_argv_pa_end) - umode_pool_start,
 		PAGE_DOWN(
-			PARTITION_UP(user_argv_pa_end) - user_argv_pa_end
+			PARTITION_UP(user_argv_pa_end) + 1 * PARTITION_SIZE 
+			- user_argv_pa_end
 		)
 	);
 

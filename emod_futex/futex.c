@@ -15,9 +15,11 @@
 
 #define list_head           uk_list_head
 #define list_for_each       uk_list_for_each
+#define list_for_each_safe  uk_list_for_each_safe
 #define list_entry          uk_list_entry
 #define list_add_tail       uk_list_add_tail
 #define list_del            uk_list_del
+#define list_move_tail      uk_list_move_tail
 #define INIT_LIST_HEAD      UK_INIT_LIST_HEAD
 #define ARRAY_SIZE(x) 	(sizeof(x) / sizeof((x)[0]))
 
@@ -75,6 +77,16 @@ static inline void wake_one_waiter(struct list_head *head, vaddr_t uaddr) {
     spin_unlock(&futex_lock);
 }
 
+static inline void __queue_me(struct list_head *head, struct futex_q *q)
+{
+    list_add_tail(&q->list, head);
+}
+
+static inline void __unqueue_me(struct futex_q *q) {
+    list_del(&q->list);
+}
+
+
 /* Add at end to avoid starvation */
 static inline void queue_me(struct list_head *head, struct futex_q *q,
     vaddr_t uaddr)
@@ -89,27 +101,27 @@ static inline void queue_me(struct list_head *head, struct futex_q *q,
 
     spin_lock(&futex_lock);
     list_add_tail(&q->list, head);
+
+    // struct list_head *i;
+    // list_for_each(i, head) {
+    //     show(i);
+    //     show(i->next);
+    // }
+
     spin_unlock(&futex_lock);
-
-    struct list_head *i;
-    list_for_each(i, head) {
-        show(i);
-        show(i->next);
-    }
-
     info("CP2\n");
 }
 
 static inline void unqueue_me(struct futex_q *q) {
     spin_lock(&futex_lock);
     list_del(&q->list);
-    spin_unlock(&futex_lock);
 
-    struct list_head *i;
-    list_for_each(i, q->list.prev) {
-        show(i);
-        show(i->next);
-    }
+    // struct list_head *i;
+    // list_for_each(i, q->list.prev) {
+    //     show(i);
+    //     show(i->next);
+    // }
+    spin_unlock(&futex_lock);
 }
 
 /* Try to decrement the user count to zero. */
@@ -182,6 +194,7 @@ __unused int futex_up(struct list_head *head, vaddr_t uaddr, int val) {
 
 static int futex_wait(vaddr_t uaddr, u32 val)
 {
+    smp_mb();
     atomic_t *atom_val = (void *)uaddr;
 
     int cur_val = atomic_read(atom_val);
@@ -190,80 +203,206 @@ static int futex_wait(vaddr_t uaddr, u32 val)
     if (cur_val != val) {
         return -EWOULDBLOCK;
     }
-    info("Blocking thread\n");
 
-    u64 tid = __ecall_ebi_get_tid();
-    __ecall_ebi_block_thread(tid);
+    struct list_head* head = hash_futex(uaddr);
+    struct futex_q entry;
+    entry.tid = __ecall_ebi_get_tid();
+    entry.uaddr = uaddr;
+    smp_mb();
+    spin_lock(&futex_lock);
+    __queue_me(head, &entry);
+    __ecall_ebi_block_thread(entry.tid);
+    smp_wmb();
+    spin_unlock(&futex_lock);
+    // warn("Waiting thread %lu\n", entry.tid);
+    
     spin_unlock_grand();
     __ecall_ebi_suspend(BLOCKED);
+    smp_mb();
     spin_lock_grand_suspend(); 
 
+    smp_rmb();
+    spin_lock(&futex_lock);
+    __unqueue_me(&entry);
+    // warn("Unqueue thread %lu\n", entry.tid);
+    smp_wmb();
+    spin_unlock(&futex_lock);
+    smp_mb();
+    
     return 0;
 }
 
 static int futex_wake(vaddr_t uaddr, int nr_wake)
 {
+    smp_mb();
+    int woken = 0;
     u64 threads_to_unblock = 0UL;
-    u64 blocked_threads = __ecall_ebi_get_blocked_threads();
-    show(blocked_threads);
-
-    int cnt = 0;
-    for (int i = 0; i < NUM_THREADS; i++) {
-        if (cnt == nr_wake)
-            break;
-
-        if (blocked_threads & (1UL << i)) {
-            threads_to_unblock |= 1UL << i;
-            cnt++;
+    struct list_head *i, *n, *head = hash_futex(uaddr);
+    smp_rmb();
+    spin_lock(&futex_lock);
+    list_for_each_safe(i, n, head) {
+        smp_rmb();
+        struct futex_q *this = list_entry(i, struct futex_q, list);
+        if (this->uaddr == uaddr) {
+            __unqueue_me((struct futex_q *)&(this->list));
+            __ecall_ebi_unblock_threads(1UL << this->tid);
+            smp_wmb();
+            // warn("Waking thread %lu\n", this->tid);
+            threads_to_unblock |= 1UL << this->tid;
+            woken++;
+            if (woken >= nr_wake)
+                break;
+            smp_mb();
         }
     }
-    if (cnt < nr_wake) {
-        show(cnt); show(nr_wake);
-        info("No enough blocked threads to wake\n");
-    }
-    info("Waking threads 0x%lx\n", threads_to_unblock);
-    __ecall_ebi_unblock_threads(threads_to_unblock);
+    
+    // if (woken) {
+    //     warn("Waking threads 0x%lx (woken=%d)\n", threads_to_unblock, woken);
+    //     __ecall_ebi_unblock_threads(threads_to_unblock);
+    // }
 
-    return 0;
+    smp_mb();
+    spin_unlock(&futex_lock);
+    smp_mb();
+    return woken;
+}
+
+static int futex_requeue(vaddr_t uaddr, int nr_wake, vaddr_t uaddr2, int nr_requeue)
+{
+    smp_mb();
+    struct list_head *h1 = hash_futex(uaddr);
+    struct list_head *h2 = hash_futex(uaddr2);
+    struct list_head *i, *n;
+    // LOG(h1);
+    //     list_for_each(i, h1) {
+    //     LOG(i);
+    //     struct futex_q *this = list_entry(i, struct futex_q, list);
+    //     LOG(this->tid);
+    //     LOG(this->uaddr);
+    //     LOG(i->next);        
+    // }
+
+    // LOG(h2);
+    // list_for_each(i, h2) {
+    //     LOG(i);
+    //     struct futex_q *this = list_entry(i, struct futex_q, list);
+    //     LOG(this->tid);
+    //     LOG(this->uaddr);
+    //     LOG(i->next);        
+    // }
+    // DEBUG("CP1\n");
+
+    int woken = 0, requeued = 0;
+    u64 threads_to_unblock = 0UL;
+    smp_rmb();
+    spin_lock(&futex_lock);
+    list_for_each_safe(i, n, h1) {
+        smp_rmb();
+        struct futex_q *this = list_entry(i, struct futex_q, list);
+        // LOG(i);  // BUG: stuck in this loop.
+        if (this->uaddr == uaddr) {
+            if (woken < nr_wake) {   
+                __unqueue_me((struct futex_q *)&(this->list));
+                __ecall_ebi_unblock_threads(1UL << this->tid);
+                smp_wmb();
+                threads_to_unblock |= 1UL << this->tid;
+                woken++;
+                // warn("Waking thread %lu\n", this->tid);
+            }
+            else if (requeued < nr_requeue) {
+                this->uaddr = uaddr2;
+                list_move_tail(&this->list, h2);
+                smp_wmb();
+                requeued++;
+                // warn("Requeueing thread %lu from 0x%lx to 0x%lx\n", this->tid, uaddr, uaddr2);
+            }
+            else {
+                break;
+            }
+            smp_mb();
+        }
+    }
+
+    // h1 = hash_futex(uaddr);
+    // h2 = hash_futex(uaddr2);
+    // LOG(h1);
+    //     list_for_each(i, h1) {
+    //     LOG(i);
+    //     struct futex_q *this = list_entry(i, struct futex_q, list);
+    //     LOG(this->tid);
+    //     LOG(this->uaddr);
+    //     LOG(i->next);        
+    // }
+
+    // LOG(h2);
+    // list_for_each(i, h2) {
+    //     LOG(i);
+    //     struct futex_q *this = list_entry(i, struct futex_q, list);
+    //     LOG(this->tid);
+    //     LOG(this->uaddr);
+    //     LOG(i->next);        
+    // }
+    // DEBUG("CP2\n");
+
+    // if (woken) {
+    //     __ecall_ebi_unblock_threads(threads_to_unblock);
+    //     warn("Waking threads 0x%lx (woken=%d)\n", threads_to_unblock, woken);
+    // }
+    smp_mb();
+    spin_unlock(&futex_lock);
+    smp_mb();
+    return woken;
 }
 
 // shall we duplicate kernel stack?
 
-static int sys_futex(vaddr_t uaddr, int op, int val) {
+static int sys_futex(vaddr_t uaddr, int op, uint32_t val,
+                    uint32_t val2, vaddr_t uaddr2, uint32_t val3)
+{
     int ret;
     unsigned long pos_in_page;
 
     pos_in_page = ((unsigned long)uaddr) % PAGE_SIZE;
+
+    // atomic_t *atom_val = (void *)uaddr;
+    // int cur_val = atomic_read(atom_val);  // atomic memory access
+    // DEBUG("op=%d, uaddr=0x%lx(cur_val=%d), val=%d\n", op, uaddr, cur_val, val);
 
     /* Must be "naturally" aligned, and not on page boundary. */
     if ((pos_in_page % __alignof__(atomic_t)) != 0 ||
             pos_in_page + sizeof(atomic_t) > PAGE_SIZE)
         return -EINVAL;
 
-    switch (op & 1UL) {
+    switch (op & 0x7f) {  // 0x80 - 1
+    case FUTEX_WAIT:
+        ret = futex_wait(uaddr, val);
+        break;
     case FUTEX_WAKE:
         ret = futex_wake(uaddr, val);
         break;
-    case FUTEX_WAIT:
-        ret = futex_wait(uaddr, val);
+    case FUTEX_REQUEUE:
+        ret = futex_requeue(uaddr, val, uaddr2, val2);
         break;
     /* Add other lock types here... */
     default:
         ret = -EINVAL;
     }
 
+    smp_mb();
     return ret;
 }
 
 // long syscall(SYS_futex, uint32_t *uaddr, int futex_op, uint32_t val,
 // 		const struct timespec *timeout,   /* or: uint32_t _val2_ */
 //         uint32_t *uaddr2, uint32_t val3)
-int sys_futex_handler(u32 *uaddr, int futex_op, int val, u64 _2, u64 _3, u64 _4)
+int sys_futex_handler(uint32_t *uaddr, int futex_op, uint32_t val,
+    uintptr_t _2, uint32_t *_3, uint32_t _4)
 {
+
     show(uaddr);
     show(futex_op);
     show(val);
-    return sys_futex((vaddr_t)uaddr, futex_op, val);
+    return sys_futex((vaddr_t)uaddr, futex_op, val, _2, (vaddr_t)_3, _4);
 }
 
 int futex_init(void) {
